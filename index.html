@@ -1,0 +1,390 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <!-- Chrome 擴充功能彈出視窗建議設定固定寬高，以避免尺寸跳動 -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>批次壓縮與ZIP打包工具</title>
+    <!-- 載入 Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- 載入 PDF.js 函式庫，用於處理 PDF 檔案 -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.16.105/pdf.min.js"></script>
+    <!-- 載入 JSZip 函式庫，用於生成單一的 ZIP 檔案 -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+    <style>
+        /* 設定 Inter 字體 */
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@100..900&display=swap');
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f7fafc; /* Light gray background */
+            /* 設置彈出視窗固定大小，避免尺寸變動 */
+            width: 450px; 
+            height: 650px;
+        }
+        /* 隱藏原生檔案輸入框，使用自定義按鈕 */
+        .file-upload-label {
+            cursor: pointer;
+            transition: background-color 0.2s, box-shadow 0.2s;
+        }
+        .file-upload-label:hover {
+            background-color: #4c51bf; /* Indigo-700 on hover */
+        }
+        .file-upload-label:active {
+            box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.5);
+        }
+        /* 隱藏 Canvas 元素 */
+        #imageCanvas {
+            display: none;
+        }
+    </style>
+</head>
+<body class="flex items-start justify-center p-4 overflow-y-auto">
+
+    <div id="app" class="w-full bg-white p-4 rounded-xl">
+
+        <h1 class="text-2xl font-extrabold text-indigo-700 mb-4 text-center">🗜️ 批次壓縮與ZIP打包工具</h1>
+        <p class="text-gray-500 mb-6 text-center text-sm">選擇圖片/PDF並調整品質。結果將打包為單一的 ZIP 檔案。</p>
+
+        <!-- 檔案輸入與品質設定區域 -->
+        <div class="space-y-4">
+
+            <!-- 1. 檔案選擇區 -->
+            <div>
+                <label for="imageFile" class="block text-sm font-medium text-gray-700 mb-2">選擇檔案 (可多選，支援 JPG/PNG/PDF):</label>
+                <input type="file" id="imageFile" accept="image/jpeg, image/png, application/pdf" class="hidden" onchange="handleFileSelect(event)" multiple>
+                <div class="flex items-center space-x-3">
+                    <label for="imageFile" id="file-upload-label" class="file-upload-label px-4 py-2 bg-indigo-600 text-white font-semibold rounded-lg shadow-md hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2">
+                        瀏覽檔案
+                    </label>
+                    <span id="fileNameDisplay" class="text-sm text-gray-500 truncate">尚未選擇檔案</span>
+                </div>
+            </div>
+
+            <!-- 2. 壓縮品質設定區 -->
+            <div>
+                <label for="compressionQuality" class="block text-sm font-medium text-gray-700 mb-2">壓縮品質 (1-100%, 影響 JPEG 輸出):</label>
+                <input type="range" id="compressionQualityRange" min="1" max="100" value="70" class="w-full h-2 bg-indigo-100 rounded-lg appearance-none cursor-pointer range-lg" oninput="document.getElementById('qualityValue').value=this.value">
+                <div class="flex justify-between items-center mt-2">
+                    <span class="text-xs text-gray-400">低品質 (1)</span>
+                    <input type="number" id="qualityValue" value="70" min="1" max="100" class="w-20 text-center border border-indigo-300 rounded-lg p-1 text-sm font-medium text-indigo-700" oninput="document.getElementById('compressionQualityRange').value=this.value">
+                    <span class="text-xs text-gray-400">高品質 (100)</span>
+                </div>
+            </div>
+
+            <!-- 3. 壓縮並下載按鈕 -->
+            <button id="compressButton" onclick="compressAndDownload()" disabled class="w-full py-3 bg-green-500 text-white font-bold text-lg rounded-lg shadow-lg hover:bg-green-600 transition duration-150 ease-in-out disabled:bg-gray-300 disabled:cursor-not-allowed flex items-center justify-center space-x-2">
+                <svg id="downloadIcon" class="w-5 h-5 hidden" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
+                <span id="buttonText">等待檔案選擇...</span>
+            </button>
+        </div>
+
+        <!-- 4. 結果回饋區 -->
+        <div id="resultArea" class="mt-6 p-4 bg-indigo-50 border border-indigo-200 rounded-xl hidden">
+            <h3 class="text-base font-semibold text-indigo-700 mb-2">批次壓縮結果 (ZIP 總計)</h3>
+            <div class="space-y-1 text-gray-700 text-sm">
+                <p>總原始檔案大小: <span id="originalSize" class="font-bold text-indigo-900">N/A</span></p>
+                <p>壓縮後檔案總大小: <span id="compressedSize" class="font-bold text-green-700">N/A</span></p>
+                <p class="pt-2 border-t border-indigo-200">
+                    <span class="font-bold">總共節省:</span>
+                    <span id="savingPercent" class="font-extrabold text-xl text-red-600 ml-2">N/A</span>
+                </p>
+            </div>
+        </div>
+        
+        <!-- 訊息彈窗 (取代 alert) -->
+        <div id="messageBox" class="fixed inset-0 bg-gray-600 bg-opacity-50 flex items-center justify-center hidden z-50">
+            <div class="bg-white p-6 rounded-lg shadow-2xl max-w-sm mx-auto">
+                <h4 class="text-xl font-bold text-indigo-700 mb-3">注意</h4>
+                <p id="messageText" class="text-gray-700"></p>
+                <button onclick="document.getElementById('messageBox').classList.add('hidden')" class="mt-4 w-full py-2 bg-indigo-500 text-white rounded-lg hover:bg-indigo-600">確定</button>
+            </div>
+        </div>
+
+        <!-- 隱藏的 Canvas 元素用於繪圖和壓縮 -->
+        <canvas id="imageCanvas"></canvas>
+    </div>
+
+    <script>
+        // 全局變數用於儲存所有選定的檔案
+        let selectedFiles = []; 
+        let originalSizeInBytes = 0; // 儲存選定檔案的總大小
+        
+        // 設定 pdf.js 的 worker 來源
+        if (typeof pdfjsLib !== 'undefined') {
+             // 注意: 在 Chrome Extension 中，需要將 pdf.worker.min.js 檔案下載到本地的 /js 目錄並使用相對路徑引用，
+             // 但為了在 Immersive 環境中運行，這裡暫時保留 CDN 連結。
+             pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.16.105/pdf.worker.min.js';
+        }
+
+        /**
+         * 顯示自定義訊息彈窗 (取代 alert)
+         */
+        function showMessage(text) {
+            document.getElementById('messageText').textContent = text;
+            document.getElementById('messageBox').classList.remove('hidden');
+        }
+
+        /**
+         * 將位元組大小轉換為更易讀的格式 (KB/MB)
+         * @param {number} bytes - 檔案大小 (位元組)
+         * @returns {string} 格式化後的字串
+         */
+        function formatBytes(bytes) {
+            if (bytes === 0) return '0 Bytes';
+            const k = 1024;
+            const sizes = ['Bytes', 'KB', 'MB'];
+            const i = Math.floor(Math.log(bytes) / Math.log(k));
+            return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
+        }
+
+        /**
+         * 處理檔案選擇事件，儲存選定的檔案清單。
+         * @param {Event} event - 檔案輸入框的 change 事件
+         */
+        function handleFileSelect(event) {
+            const files = event.target.files;
+            const compressButton = document.getElementById('compressButton');
+            const buttonText = document.getElementById('buttonText');
+            const fileNameDisplay = document.getElementById('fileNameDisplay');
+            const resultArea = document.getElementById('resultArea');
+
+            // 重置狀態
+            compressButton.disabled = true;
+            buttonText.textContent = '載入中...';
+            fileNameDisplay.textContent = '載入中...';
+            resultArea.classList.add('hidden');
+            
+            // 過濾並儲存所有有效的檔案
+            selectedFiles = Array.from(files).filter(file => 
+                file.type.match('image/jpeg') || 
+                file.type.match('image/png') ||
+                file.type.match('application/pdf')
+            );
+
+            if (selectedFiles.length === 0) {
+                fileNameDisplay.textContent = '錯誤：未選擇有效的 JPG、PNG 或 PDF 檔案。';
+                buttonText.textContent = '檔案類型錯誤';
+                return;
+            }
+
+            // 計算所有選定檔案的總大小
+            originalSizeInBytes = selectedFiles.reduce((sum, file) => sum + file.size, 0);
+
+            // 更新 UI
+            const fileCount = selectedFiles.length;
+            fileNameDisplay.textContent = `已選擇 ${fileCount} 個檔案 (總大小: ${formatBytes(originalSizeInBytes)})`;
+            document.getElementById('originalSize').textContent = formatBytes(originalSizeInBytes);
+            
+            compressButton.disabled = false;
+            buttonText.textContent = `壓縮並打包 ${fileCount} 個檔案`;
+        }
+
+        /**
+         * 異步載入圖片
+         * @param {File} file - 要載入的圖片檔案
+         * @returns {Promise<Image>} 載入完成的 Image 物件
+         */
+        function loadImage(file) {
+            return new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onload = (e) => {
+                    const img = new Image();
+                    img.onload = () => resolve(img);
+                    img.onerror = () => reject(new Error(`無法載入圖片: ${file.name}`));
+                    img.src = e.target.result;
+                };
+                reader.onerror = () => reject(new Error(`FileReader 錯誤: ${file.name}`));
+                reader.readAsDataURL(file);
+            });
+        }
+        
+        /**
+         * 將 Data URL 轉換為 ArrayBuffer (用於 JSZip)
+         * @param {string} dataURL - Base64 編碼的 Data URL
+         * @returns {Promise<ArrayBuffer>} 壓縮數據的 ArrayBuffer
+         */
+        async function dataURLToArrayBuffer(dataURL) {
+            const response = await fetch(dataURL);
+            const blob = await response.blob();
+            return await blob.arrayBuffer();
+        }
+
+        /**
+         * 執行檔案批次壓縮，收集結果並打包為單一 ZIP 檔案下載。
+         */
+        async function compressAndDownload() {
+            if (selectedFiles.length === 0) {
+                console.error("沒有可供壓縮的檔案。");
+                return;
+            }
+            
+            const canvas = document.getElementById('imageCanvas');
+            const ctx = canvas.getContext('2d');
+            const qualityValue = document.getElementById('qualityValue').value;
+            // 確保品質在 0.01 (最小) 到 1.0 (最大) 之間
+            const qualityRatio = Math.max(0.01, Math.min(1.0, parseFloat(qualityValue) / 100)); 
+
+            const compressButton = document.getElementById('compressButton');
+            const buttonText = document.getElementById('buttonText');
+            const downloadIcon = document.getElementById('downloadIcon');
+            const totalFiles = selectedFiles.length;
+
+            // 步驟 1: 處理與壓縮所有檔案
+            const zip = new JSZip(); // 初始化 JSZip
+            let totalCompressedSize = 0;
+            
+            // 禁用按鈕並顯示處理中狀態
+            compressButton.disabled = true;
+            downloadIcon.classList.add('hidden');
+
+            for (let i = 0; i < totalFiles; i++) {
+                const file = selectedFiles[i];
+                const originalFileNameBase = file.name.split('.').slice(0, -1).join('.');
+                
+                buttonText.textContent = `處理中 (${i + 1} / ${totalFiles}): ${file.name}`;
+                
+                try {
+                    if (file.type === 'application/pdf') {
+                        // === 處理 PDF 檔案 (多頁輸出) ===
+                        const arrayBuffer = await file.arrayBuffer();
+                        const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+                        const numPages = pdf.numPages;
+                        
+                        for (let pageNum = 1; pageNum <= numPages; pageNum++) {
+                            const page = await pdf.getPage(pageNum);
+                            
+                            // 使用 1.5 倍的縮放比來提高渲染質量
+                            const viewport = page.getViewport({ scale: 1.5 });
+                            canvas.height = viewport.height;
+                            canvas.width = viewport.width;
+
+                            const renderContext = {
+                                canvasContext: ctx,
+                                viewport: viewport,
+                            };
+                            await page.render(renderContext).promise;
+
+                            // 壓縮為 JPEG
+                            const compressedDataUrl = canvas.toDataURL('image/jpeg', qualityRatio);
+                            const compressedArrayBuffer = await dataURLToArrayBuffer(compressedDataUrl);
+
+                            // 檔案命名
+                            const downloadFileName = `compressed/${originalFileNameBase}_Page_${pageNum}.jpg`;
+                            
+                            // 加入 ZIP
+                            zip.file(downloadFileName, compressedArrayBuffer);
+                            totalCompressedSize += compressedArrayBuffer.byteLength;
+                        }
+                        
+                    } else {
+                        // === 處理圖片檔案 (JPG/PNG) ===
+                        const image = await loadImage(file);
+                        
+                        // 設定 Canvas 尺寸與圖片一致
+                        canvas.width = image.naturalWidth;
+                        canvas.height = image.naturalHeight;
+                        ctx.clearRect(0, 0, canvas.width, canvas.height);
+                        ctx.drawImage(image, 0, 0);
+
+                        // 核心壓縮邏輯：輸出 JPEG 格式並套用品質
+                        const compressedDataUrl = canvas.toDataURL('image/jpeg', qualityRatio);
+                        const compressedArrayBuffer = await dataURLToArrayBuffer(compressedDataUrl);
+
+                        // 檔案命名
+                        const downloadFileName = `compressed/${originalFileNameBase}.jpg`;
+                        
+                        // 加入 ZIP
+                        zip.file(downloadFileName, compressedArrayBuffer);
+                        totalCompressedSize += compressedArrayBuffer.byteLength;
+                    }
+                    
+                } catch (error) {
+                    console.error(`處理檔案 ${file.name} 時發生錯誤，已跳過:`, error);
+                    showMessage(`處理檔案 ${file.name} 失敗。原因: ${error.message || "檔案損壞或格式不支援。"} (已跳過此檔案)`);
+                }
+            }
+            
+            // 步驟 2: 打包成 ZIP
+            buttonText.textContent = `打包下載中...`;
+            
+            // 生成 ZIP Blob (使用 level 0 以減少額外的壓縮時間，因為內容已經是壓縮過的 JPEG)
+            const zipBlob = await zip.generateAsync({ type: "blob", compression: "STORE" });
+
+            // 步驟 3: 觸發下載
+            const zipUrl = URL.createObjectURL(zipBlob);
+            const link = document.createElement('a');
+            link.href = zipUrl;
+            link.download = 'compressed_files.zip';
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            URL.revokeObjectURL(zipUrl); // 釋放 Blob URL
+
+            // 步驟 4: 更新結果
+            updateResult(originalSizeInBytes, totalCompressedSize);
+
+            // 恢復按鈕狀態
+            compressButton.disabled = false;
+            buttonText.textContent = `完成！下載 compressed_files.zip`;
+            downloadIcon.classList.remove('hidden');
+            selectedFiles = []; // 清空檔案列表以進行下一次操作
+        }
+
+        /**
+         * 更新頁面上的壓縮結果顯示。
+         * @param {number} originalBytes - 總原始檔案大小 (位元組)
+         * @param {number} compressedBytes - 總壓縮後檔案大小 (位元組)
+         */
+        function updateResult(originalBytes, compressedBytes) {
+            const originalSizeSpan = document.getElementById('originalSize');
+            const compressedSizeSpan = document.getElementById('compressedSize');
+            const savingPercentSpan = document.getElementById('savingPercent');
+            const resultArea = document.getElementById('resultArea');
+            
+            if (originalBytes === 0) {
+                 originalSizeSpan.textContent = '0 Bytes';
+                 compressedSizeSpan.textContent = '0 Bytes';
+                 savingPercentSpan.textContent = 'N/A';
+                 return;
+            }
+
+            const saving = originalBytes - compressedBytes;
+            const savingPercent = ((saving / originalBytes) * 100).toFixed(1);
+
+            originalSizeSpan.textContent = formatBytes(originalBytes);
+            compressedSizeSpan.textContent = formatBytes(compressedBytes);
+            
+            // 由於 PDF 轉換會改變檔案類型並可能增加頁數，壓縮結果可能為負值，需要特別處理
+            if (savingPercent < 0) {
+                savingPercentSpan.textContent = `總大小反而增加 ${Math.abs(savingPercent)}%`;
+                savingPercentSpan.className = 'font-extrabold text-xl ml-2 text-blue-600';
+            } else {
+                savingPercentSpan.textContent = `${savingPercent}%`;
+                savingPercentSpan.className = `font-extrabold text-xl ml-2 ${
+                    savingPercent > 50 ? 'text-red-600' :
+                    savingPercent > 20 ? 'text-orange-500' :
+                    'text-green-600'
+                }`;
+            }
+
+            resultArea.classList.remove('hidden');
+            console.log(`批次壓縮完成: 總原始 ${formatBytes(originalBytes)} -> 總壓縮後 ${formatBytes(compressedBytes)} (總共節省 ${savingPercent}%)`);
+        }
+
+        // 初始化：在頁面載入時設定初始按鈕文本
+        window.onload = function() {
+            document.getElementById('buttonText').textContent = '等待檔案選擇...';
+            
+            // 品質滑塊/數字輸入變化時，顯示下載圖示以提醒使用者可以操作
+            const updateDownloadIcon = () => {
+                if (selectedFiles.length > 0) {
+                    document.getElementById('downloadIcon').classList.remove('hidden');
+                }
+            };
+
+            document.getElementById('compressionQualityRange').addEventListener('input', updateDownloadIcon);
+            document.getElementById('qualityValue').addEventListener('input', updateDownloadIcon);
+        };
+    </script>
+</body>
+</html>
